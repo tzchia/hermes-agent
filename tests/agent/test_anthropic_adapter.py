@@ -1026,6 +1026,59 @@ class TestBuildAnthropicKwargs:
         assert _forbids_sampling_params("claude-opus-4-6") is False
         assert _forbids_sampling_params("claude-sonnet-4-5") is False
 
+    def test_unknown_new_claude_models_default_to_modern_contract(self):
+        """Claude models without a recognized version substring (claude-fable-5,
+        future named releases) must default to the MODERN contract: adaptive
+        thinking + xhigh + no sampling params. The brittle version allowlist
+        classified them as legacy, emitting thinking.type=enabled — which
+        reasoning-mandatory models reject with a non-retryable HTTP 400."""
+        from agent.anthropic_adapter import (
+            _forbids_sampling_params,
+            _supports_adaptive_thinking,
+            _supports_xhigh_effort,
+        )
+        for model in ("claude-fable-5", "claude-mythos-5", "claude-sonnet-5"):
+            assert _supports_adaptive_thinking(model) is True, model
+            assert _supports_xhigh_effort(model) is True, model
+            assert _forbids_sampling_params(model) is True, model
+
+    def test_legacy_claude_models_keep_manual_thinking(self):
+        from agent.anthropic_adapter import _supports_adaptive_thinking
+        for model in ("claude-sonnet-4-20250514", "claude-opus-4-1",
+                      "claude-3-5-sonnet-20241022", "claude-opus-4-5"):
+            assert _supports_adaptive_thinking(model) is False, model
+
+    def test_non_claude_models_keep_manual_thinking_path(self):
+        from agent.anthropic_adapter import (
+            _forbids_sampling_params,
+            _supports_adaptive_thinking,
+        )
+        for model in ("minimax-m2", "qwen3-max", "glm-4.7"):
+            assert _supports_adaptive_thinking(model) is False, model
+            assert _forbids_sampling_params(model) is False, model
+
+    def test_fable_5_builds_adaptive_thinking_with_xhigh(self):
+        kwargs = build_anthropic_kwargs(
+            model="claude-fable-5",
+            messages=[{"role": "user", "content": "think harder"}],
+            tools=None,
+            max_tokens=4096,
+            reasoning_config={"enabled": True, "effort": "xhigh"},
+        )
+        assert kwargs["thinking"] == {"type": "adaptive", "display": "summarized"}
+        assert kwargs["output_config"] == {"effort": "xhigh"}
+        assert "temperature" not in kwargs
+
+    def test_fable_5_default_max_tokens_uses_128k_output_limit(self):
+        kwargs = build_anthropic_kwargs(
+            model="claude-fable-5",
+            messages=[{"role": "user", "content": "Hi"}],
+            tools=None,
+            max_tokens=None,
+            reasoning_config=None,
+        )
+        assert kwargs["max_tokens"] == 128_000
+
     def test_reasoning_disabled(self):
         kwargs = build_anthropic_kwargs(
             model="claude-sonnet-4-20250514",
